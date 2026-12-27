@@ -1,6 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import detect
 
@@ -157,6 +158,73 @@ class RunTest(unittest.TestCase):
             return self.site(url)
         self.assertFalse(detect.run(self.db, self.cfg, fetch, "d1"))
         self.assertTrue((self.dir / "d1.md").exists())
+
+
+class MailTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.db = detect.connect(self.dir / "d.sqlite3")
+        self.addCleanup(self.db.close)
+        self.cfg = {"reports": self.dir}
+
+    def settings(self, text, to=()):
+        (self.dir / ".env").write_text(text)
+        return detect.load_mail_settings(self.dir / ".env", list(to))
+
+    def mail(self, extra=""):
+        return self.settings(f"SMTP_USER=me@x.test\nSMTP_PASSWORD='a b'\n{extra}",
+                             ["you@x.test", "team@x.test"])
+
+    def test_settings(self):
+        self.assertIsNone(detect.load_mail_settings(self.dir / "absent", []))
+        self.assertIsNone(self.settings("# note\nSMTP_HOST=h\nSMTP_USER=\n"))
+        login = "SMTP_USER=me@x.test\nSMTP_PASSWORD=p\n"
+        for text, to in (("SMTP_USER=me@x.test\n", ["a@x.test"]), (login, []),
+                         ("", ["a@x.test"]), (login, ["not an address"])):
+            with self.subTest(text=text, to=to), self.assertRaises(SystemExit):
+                self.settings(text, to)
+        with self.assertRaises(SystemExit):
+            detect.load_mail_settings(self.dir / ".env", "a@x.test")
+        m = self.mail()
+        self.assertEqual((m["SMTP_PASSWORD"], m["MAIL_FROM"], m["SMTP_PORT"]),
+                         ("a b", "me@x.test", "465"))
+
+    def test_sends_report(self):
+        self.db.execute("INSERT INTO changes(day,url,kind) VALUES('d1',?,'new')", (B,))
+        with mock.patch("smtplib.SMTP_SSL") as ssl:
+            self.assertTrue(detect.mail_reports(self.db, self.cfg, self.mail(), "d1"))
+        smtp = ssl.return_value
+        smtp.login.assert_called_once_with("me@x.test", "a b")
+        msg = smtp.send_message.call_args[0][0]
+        self.assertEqual(msg["Subject"], "TechDocs d1: 1 new, 0 changed, 0 removed")
+        self.assertEqual([a.addr_spec for a in msg["To"].addresses],
+                         ["you@x.test", "team@x.test"])
+        self.assertIn(B, msg.get_body().get_content())
+        self.assertEqual([a.get_filename() for a in msg.iter_attachments()], ["d1.md"])
+
+    def test_other_ports_require_tls(self):
+        with mock.patch("smtplib.SMTP") as plain:
+            detect.mail_reports(self.db, self.cfg, self.mail("SMTP_PORT=587\n"), "d1")
+        names = [c[0] for c in plain.return_value.method_calls]
+        self.assertLess(names.index("starttls"), names.index("login"))
+
+    def test_failed_mail_is_sent_next_time(self):
+        with mock.patch("smtplib.SMTP_SSL", side_effect=OSError("down")):
+            self.assertFalse(detect.mail_reports(self.db, self.cfg, self.mail(), "d1"))
+        with mock.patch("smtplib.SMTP_SSL") as ssl:
+            self.assertTrue(detect.mail_reports(self.db, self.cfg, self.mail(), "d2"))
+            self.assertEqual(ssl.return_value.send_message.call_count, 2)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM mail_queue").fetchone()[0], 0)
+
+    def test_long_report_is_cut_but_attached_whole(self):
+        path = self.dir / "d1.md"
+        path.write_text("x" * (detect.MAX_MAIL_BODY + 5000))
+        msg = detect.build_mail(self.db, self.mail(), path, "d1")
+        self.assertIn("full report is attached", msg.get_body().get_content())
+        attached = next(msg.iter_attachments()).get_content()
+        self.assertEqual(len(attached), detect.MAX_MAIL_BODY + 5000)
 
 
 class ExtractTest(unittest.TestCase):

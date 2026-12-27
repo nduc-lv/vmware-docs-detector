@@ -38,7 +38,9 @@ pages. By default it tracks the English VMware Cloud Foundation 9 docs (about
    python3 detect.py status
    ```
 
-5. Optional: change what is tracked in `config.toml` (see [Configuration](#configuration)).
+5. Optional: set up email (see [Email](#email)).
+
+6. Optional: change what is tracked in `config.toml` (see [Configuration](#configuration)).
 
 ## Try it
 
@@ -94,6 +96,39 @@ Each run writes `reports/YYYY-MM-DD.md`, named after the day the run started. It
 lists new pages, removed pages, and a text diff for each changed page. Warnings,
 such as a sitemap that could not be read, are at the top.
 
+## Email
+
+Each run can email its report when it ends, including on days without changes, so
+a missing email means that something is wrong.
+
+1. Create your settings file. Git ignores it:
+
+   ```bash
+   cp .env.example .env
+   chmod 600 .env
+   ```
+
+2. In `.env`, fill in `SMTP_USER` and `SMTP_PASSWORD`. For Gmail, turn on 2-Step
+   Verification and create an
+   [app password](https://myaccount.google.com/apppasswords); your normal password
+   does not work. For another provider, also change `SMTP_HOST` and `SMTP_PORT`.
+
+3. In `config.toml`, list who gets the report. Everyone on the list sees the other
+   addresses, and so does anyone who can see the repo if you commit them:
+
+   ```toml
+   mail_to = ["first@example.com", "second@example.com"]
+   ```
+
+4. Send a test:
+
+   ```bash
+   python3 detect.py email
+   ```
+
+If an email cannot be sent, the next run sends it again. If both
+`.env` and `mail_to` are empty, the tool only writes the report files.
+
 ## Commands
 
 | Command | What it does |
@@ -103,9 +138,10 @@ such as a sitemap that could not be read, are at the top.
 | `python3 detect.py run --accept-removals` | Accepts a sitemap that lost most of its pages |
 | `python3 detect.py status` | Shows progress and failing pages |
 | `python3 detect.py report 2026-12-28` | Writes that day's report again |
+| `python3 detect.py email [2026-12-28]` | Emails that day's report, or today's |
 
-To use another config file, put `--config FILE` before the command. The database
-and reports are then stored relative to that file.
+To use another config file, put `--config FILE` before the command. The database,
+reports and `.env` are then found relative to that file.
 
 ## Configuration
 
@@ -118,6 +154,7 @@ Settings in `config.toml`:
 | `delay_seconds` | 10 | Time between requests, as asked for in the site's `robots.txt` |
 | `max_hours` | 20 | When a run stops |
 | `recheck_per_run` | 1000 | Unchanged pages to read again, in case an edit did not update the date |
+| `mail_to` | empty | Who gets the report by email |
 | `database` | `data/docs.sqlite3` | Snapshots and change history |
 | `reports` | `reports` | Report folder |
 
@@ -138,6 +175,7 @@ hours for every 1,000 pages.
 | Message | What to do |
 |---|---|
 | `No module named 'tomllib'` | Python is older than 3.11. Use the full path of a newer one |
+| `not emailed ... SMTPAuthenticationError` | Check `SMTP_USER` and `SMTP_PASSWORD`; Gmail needs an app password |
 | `another run is still active` | Wait for it to finish, or stop it with `kill <pid>` |
 | `URL list not updated: sitemap ...` | A sitemap could not be read. The old list is kept and the next run tries again |
 | `no sitemap URL matches ...` | Check the spelling of that prefix in `config.toml` |

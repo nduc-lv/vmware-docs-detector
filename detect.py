@@ -4,6 +4,7 @@
     python3 detect.py run                 daily job (first runs build the snapshot)
     python3 detect.py status              progress and failing pages
     python3 detect.py report 2026-12-28   rewrite one day's report
+    python3 detect.py email 2026-12-28    send one day's report (default: today)
 """
 import argparse
 import datetime as dt
@@ -13,19 +14,24 @@ import gzip
 import http.client
 import re
 import signal
+import smtplib
 import sqlite3
+import ssl
 import sys
 import time
 import tomllib
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
+from email.message import EmailMessage
 from html.parser import HTMLParser
 from pathlib import Path
 
 USER_AGENT = "detect-docs-change/1.0"
 MAX_DIFF_LINES = 200  # per page in the report; the database keeps the full diff
 MAX_FAILURES_IN_A_ROW = 5
+MAX_MAIL_BODY = 100_000  # characters; the attachment has the whole report
+MAX_ATTACHMENT = 15_000_000  # bytes; Gmail rejects messages over 25 MB
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS pages (
@@ -50,6 +56,7 @@ CREATE TABLE IF NOT EXISTS changes (
 CREATE INDEX IF NOT EXISTS changes_day ON changes(day);
 CREATE TABLE IF NOT EXISTS prefixes (prefix TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS notes (day TEXT NOT NULL, note TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS mail_queue (day TEXT PRIMARY KEY); -- reports not sent yet
 """
 PENDING = "active AND (text IS NULL OR fetched_lastmod IS NOT lastmod)"
 
@@ -376,6 +383,91 @@ def stats(db):
         f"coalesce(sum(fails>0),0) failing FROM pages WHERE active").fetchone()
 
 
+# ------------------------------------------------------------------ email
+
+def load_mail_settings(path, recipients):
+    """Read the login from .env. Returns None if email is not set up; exits if half set up."""
+    env = {}
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            key, sep, value = line.strip().partition("=")
+            if sep and not key.startswith("#"):
+                value = value.strip()
+                if len(value) > 1 and value[0] == value[-1] and value[0] in "\"'":
+                    value = value[1:-1]
+                # Google's page can put non-breaking spaces in a copied password
+                env[key.strip()] = value.replace("\xa0", " ")
+    if not isinstance(recipients, list) or not all(
+            isinstance(r, str) and "@" in r for r in recipients):
+        sys.exit('mail_to in the config file must be a list like ["someone@example.com"]')
+    missing = [f"{k} in {path}" for k in ("SMTP_USER", "SMTP_PASSWORD") if not env.get(k)]
+    if not recipients:
+        missing.append("mail_to in the config file")
+    if len(missing) == 3:
+        return None
+    if missing:
+        sys.exit(f"email is only partly set up; missing: {', '.join(missing)}")
+    env["MAIL_TO"] = ", ".join(recipients)
+    env["SMTP_HOST"] = env.get("SMTP_HOST") or "smtp.gmail.com"
+    env["SMTP_PORT"] = env.get("SMTP_PORT") or "465"
+    if not env["SMTP_PORT"].isdigit():
+        sys.exit(f"{path}: SMTP_PORT must be a number")
+    env["MAIL_FROM"] = env.get("MAIL_FROM") or env["SMTP_USER"]
+    return env
+
+
+def build_mail(db, mail, report, day):
+    count = dict(db.execute("SELECT kind, count(*) FROM changes WHERE day=? GROUP BY kind",
+                            (day,)).fetchall())
+    warnings = db.execute("SELECT count(*) FROM notes WHERE day=?", (day,)).fetchone()[0]
+    subject = f"TechDocs {day}: " + ", ".join(
+        f"{count.get(k, 0)} {k}" for k in ("new", "changed", "removed"))
+    msg = EmailMessage()
+    msg["Subject"] = subject + (" (warning)" if warnings else "")
+    msg["From"], msg["To"] = mail["MAIL_FROM"], mail["MAIL_TO"]
+    data = report.read_bytes()
+    text = data.decode("utf-8")
+    attach = len(data) <= MAX_ATTACHMENT
+    if len(text) > MAX_MAIL_BODY:
+        where = "attached" if attach else f"in {report}"
+        text = text[:MAX_MAIL_BODY] + f"\n\n[Cut here. The full report is {where}.]\n"
+    msg.set_content(text)
+    if attach:
+        msg.add_attachment(data, maintype="text", subtype="markdown", filename=report.name)
+    return msg
+
+
+def send_mail(mail, msg):
+    port, tls = int(mail["SMTP_PORT"]), ssl.create_default_context()
+    if port == 465:
+        smtp = smtplib.SMTP_SSL(mail["SMTP_HOST"], port, timeout=60, context=tls)
+    else:
+        smtp = smtplib.SMTP(mail["SMTP_HOST"], port, timeout=60)
+    with smtp:
+        if port != 465:
+            smtp.starttls(context=tls)  # raises if the server has no TLS
+        smtp.login(mail["SMTP_USER"], mail["SMTP_PASSWORD"])
+        smtp.send_message(msg)
+
+
+def mail_reports(db, cfg, mail, day):
+    """Send this day's report and any that could not be sent earlier."""
+    with db:
+        db.execute("INSERT OR IGNORE INTO mail_queue VALUES(?)", (day,))
+    for row in db.execute("SELECT day FROM mail_queue ORDER BY day").fetchall():
+        try:
+            report = write_report(db, cfg["reports"], row["day"])
+            send_mail(mail, build_mail(db, mail, report, row["day"]))
+        except (OSError, ValueError) as e:  # SMTPException is an OSError
+            print(f"warning: report {row['day']} not emailed, will retry at the next run: "
+                  f"{type(e).__name__}: {e}", file=sys.stderr, flush=True)
+            return False
+        with db:
+            db.execute("DELETE FROM mail_queue WHERE day=?", (row["day"],))
+        print(f"emailed report {row['day']}", flush=True)
+    return True
+
+
 # -------------------------------------------------------------------- run
 
 def run(db, cfg, fetch, day, limit=None, accept_removals=False):
@@ -432,12 +524,17 @@ def main():
                    help="believe a sitemap that lost most of its pages")
     sub.add_parser("status")
     sub.add_parser("report").add_argument("day", type=dt.date.fromisoformat)
+    sub.add_parser("email").add_argument("day", type=dt.date.fromisoformat, nargs="?",
+                                         default=dt.date.today())
     args = ap.parse_args()
 
     cfg = tomllib.loads(args.config.read_text(encoding="utf-8"))
     base = args.config.resolve().parent
     cfg["reports"] = base / cfg["reports"]
     cfg["prefixes"] = [x.removesuffix("/") for x in cfg["prefixes"]]
+    mail = None
+    if args.cmd in ("run", "email"):
+        mail = load_mail_settings(base / ".env", cfg.get("mail_to", []))
     db = connect(base / cfg["database"])
 
     if args.cmd == "status":
@@ -449,6 +546,10 @@ def main():
     if args.cmd == "report":
         print(write_report(db, cfg["reports"], args.day.isoformat()))
         return 0
+    if args.cmd == "email":
+        if not mail:
+            sys.exit(f"email is not set up; fill in {base / '.env'} and mail_to in {args.config}")
+        return 0 if mail_reports(db, cfg, mail, args.day.isoformat()) else 1
 
     lock = open(base / (cfg["database"] + ".lock"), "w")
     try:
@@ -460,8 +561,12 @@ def main():
     def stop(*_):
         raise Stop
     signal.signal(signal.SIGTERM, stop)
-    ok = run(db, cfg, Fetcher(cfg["delay_seconds"]), dt.date.today().isoformat(),
-             args.limit, args.accept_removals)
+    day = dt.date.today().isoformat()
+    ok = run(db, cfg, Fetcher(cfg["delay_seconds"]), day, args.limit, args.accept_removals)
+    if mail:
+        ok = mail_reports(db, cfg, mail, day) and ok
+    else:
+        print("email is not set up; report not sent", flush=True)
     return 0 if ok else 1
 
 
