@@ -1,0 +1,18 @@
+# Only URLs equal to, or below, these prefixes are tracked. Leave out ".html".
+# A prefix added later gets a silent first snapshot; it is not reported as "new".
+prefixes = [
+  "https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later",
+]
+
+# Both come from robots.txt. The VMware docs are in techdocs2-sitemap.xml.
+sitemaps = [
+  "https://techdocs.broadcom.com/techdocs2-sitemap.xml",
+  "https://techdocs.broadcom.com/sitemap.xml",
+]
+
+delay_seconds = 10     # Crawl-delay requested by robots.txt
+max_hours = 20         # one run stops after this; the next run continues
+recheck_per_run = 1000 # pages re-read even though their lastmod did not change
+
+database = "data/docs.sqlite3"
+reports = "reports"
