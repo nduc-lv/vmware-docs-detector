@@ -169,24 +169,22 @@ class MailTest(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.cfg = {"reports": self.dir}
 
-    def settings(self, text, to=()):
+    def settings(self, text):
         (self.dir / ".env").write_text(text)
-        return detect.load_mail_settings(self.dir / ".env", list(to))
+        return detect.load_mail_settings(self.dir / ".env")
 
     def mail(self, extra=""):
-        return self.settings(f"SMTP_USER=me@x.test\nSMTP_PASSWORD='a b'\n{extra}",
-                             ["you@x.test", "team@x.test"])
+        return self.settings(f"SMTP_USER=me@x.test\nSMTP_PASSWORD='a b'\n"
+                             f"MAIL_TO=you@x.test,team@x.test,\n{extra}")
 
     def test_settings(self):
-        self.assertIsNone(detect.load_mail_settings(self.dir / "absent", []))
+        self.assertIsNone(detect.load_mail_settings(self.dir / "absent"))
         self.assertIsNone(self.settings("# note\nSMTP_HOST=h\nSMTP_USER=\n"))
         login = "SMTP_USER=me@x.test\nSMTP_PASSWORD=p\n"
-        for text, to in (("SMTP_USER=me@x.test\n", ["a@x.test"]), (login, []),
-                         ("", ["a@x.test"]), (login, ["not an address"])):
-            with self.subTest(text=text, to=to), self.assertRaises(SystemExit):
-                self.settings(text, to)
-        with self.assertRaises(SystemExit):
-            detect.load_mail_settings(self.dir / ".env", "a@x.test")
+        for text in (login, "MAIL_TO=a@x.test\n", login + "MAIL_TO=not an address\n",
+                     login + "MAIL_TO=,\n"):
+            with self.subTest(text=text), self.assertRaises(SystemExit):
+                self.settings(text)
         m = self.mail()
         self.assertEqual((m["SMTP_PASSWORD"], m["MAIL_FROM"], m["SMTP_PORT"]),
                          ("a b", "me@x.test", "465"))

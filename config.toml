@@ -14,11 +14,5 @@ delay_seconds = 10     # Crawl-delay requested by robots.txt
 max_hours = 20         # one run stops after this; the next run continues
 recheck_per_run = 1000 # pages re-read even though their lastmod did not change
 
-# Who gets the daily report. The login for sending is in .env.
-# This file is in Git, so anyone who can see the repo can see these addresses.
-mail_to = [
-  # "someone@example.com",
-]
-
 database = "data/docs.sqlite3"
 reports = "reports"

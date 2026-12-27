@@ -385,8 +385,8 @@ def stats(db):
 
 # ------------------------------------------------------------------ email
 
-def load_mail_settings(path, recipients):
-    """Read the login from .env. Returns None if email is not set up; exits if half set up."""
+def load_mail_settings(path):
+    """Read .env. Returns None if email is not set up; exits if half set up."""
     env = {}
     if path.exists():
         for line in path.read_text(encoding="utf-8").splitlines():
@@ -397,16 +397,15 @@ def load_mail_settings(path, recipients):
                     value = value[1:-1]
                 # Google's page can put non-breaking spaces in a copied password
                 env[key.strip()] = value.replace("\xa0", " ")
-    if not isinstance(recipients, list) or not all(
-            isinstance(r, str) and "@" in r for r in recipients):
-        sys.exit('mail_to in the config file must be a list like ["someone@example.com"]')
-    missing = [f"{k} in {path}" for k in ("SMTP_USER", "SMTP_PASSWORD") if not env.get(k)]
-    if not recipients:
-        missing.append("mail_to in the config file")
-    if len(missing) == 3:
+    required = ("SMTP_USER", "SMTP_PASSWORD", "MAIL_TO")
+    missing = [k for k in required if not env.get(k)]
+    if len(missing) == len(required):
         return None
     if missing:
-        sys.exit(f"email is only partly set up; missing: {', '.join(missing)}")
+        sys.exit(f"email is only partly set up; missing in {path}: {', '.join(missing)}")
+    recipients = [r.strip() for r in env["MAIL_TO"].split(",") if r.strip()]
+    if not recipients or not all("@" in r for r in recipients):
+        sys.exit(f"{path}: MAIL_TO must be email addresses separated by commas")
     env["MAIL_TO"] = ", ".join(recipients)
     env["SMTP_HOST"] = env.get("SMTP_HOST") or "smtp.gmail.com"
     env["SMTP_PORT"] = env.get("SMTP_PORT") or "465"
@@ -532,9 +531,7 @@ def main():
     base = args.config.resolve().parent
     cfg["reports"] = base / cfg["reports"]
     cfg["prefixes"] = [x.removesuffix("/") for x in cfg["prefixes"]]
-    mail = None
-    if args.cmd in ("run", "email"):
-        mail = load_mail_settings(base / ".env", cfg.get("mail_to", []))
+    mail = load_mail_settings(base / ".env") if args.cmd in ("run", "email") else None
     db = connect(base / cfg["database"])
 
     if args.cmd == "status":
@@ -548,7 +545,7 @@ def main():
         return 0
     if args.cmd == "email":
         if not mail:
-            sys.exit(f"email is not set up; fill in {base / '.env'} and mail_to in {args.config}")
+            sys.exit(f"email is not set up; fill in {base / '.env'}")
         return 0 if mail_reports(db, cfg, mail, args.day.isoformat()) else 1
 
     lock = open(base / (cfg["database"] + ".lock"), "w")

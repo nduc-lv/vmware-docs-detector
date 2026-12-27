@@ -113,11 +113,11 @@ a missing email means that something is wrong.
    [app password](https://myaccount.google.com/apppasswords); your normal password
    does not work. For another provider, also change `SMTP_HOST` and `SMTP_PORT`.
 
-3. In `config.toml`, list who gets the report. Everyone on the list sees the other
-   addresses, and so does anyone who can see the repo if you commit them:
+3. In the same file, list who gets the report, separated by commas. Everyone on the
+   list sees the other addresses:
 
-   ```toml
-   mail_to = ["first@example.com", "second@example.com"]
+   ```
+   MAIL_TO=first@example.com,second@example.com
    ```
 
 4. Send a test:
@@ -126,8 +126,8 @@ a missing email means that something is wrong.
    python3 detect.py email
    ```
 
-If an email cannot be sent, the next run sends it again. If both
-`.env` and `mail_to` are empty, the tool only writes the report files.
+If an email cannot be sent, the next run sends it again. If these
+settings are empty, the tool only writes the report files.
 
 ## Commands
 
@@ -154,7 +154,6 @@ Settings in `config.toml`:
 | `delay_seconds` | 10 | Time between requests, as asked for in the site's `robots.txt` |
 | `max_hours` | 20 | When a run stops |
 | `recheck_per_run` | 1000 | Unchanged pages to read again, in case an edit did not update the date |
-| `mail_to` | empty | Who gets the report by email |
 | `database` | `data/docs.sqlite3` | Snapshots and change history |
 | `reports` | `reports` | Report folder |
 
