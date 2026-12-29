@@ -10,6 +10,7 @@ import argparse
 import datetime as dt
 import difflib
 import fcntl
+import functools
 import gzip
 import http.client
 import re
@@ -253,10 +254,31 @@ def connect(path):
     return db
 
 
+@functools.cache
+def parse_prefix(entry):
+    """Split "URL" or "URL >=11" into (URL, lowest major version or None)."""
+    m = re.fullmatch(r"(https?://[^\s<>=]+?)/?(?:\s*>=\s*(\d+))?", entry.strip())
+    if not m:
+        sys.exit(f'bad entry in prefixes: "{entry}" (use "URL" or "URL >=11")')
+    return m[1], int(m[2]) if m[2] else None
+
+
 def match_prefix(url, prefixes):
-    for p in prefixes:
-        if url == p or url.startswith((p + "/", p + ".html")):
-            return p
+    """Return the first entry that covers the URL. With ">=11", the first folder
+    below the prefix that looks like a version (11-0, 12-1-x) must be 11 or higher;
+    pages without a version folder do not match."""
+    for entry in prefixes:
+        base, lowest = parse_prefix(entry)
+        if not (url == base or url.startswith((base + "/", base + ".html"))):
+            continue
+        if lowest is None:
+            return entry
+        for part in url[len(base):].removesuffix(".html").split("/"):
+            version = re.fullmatch(r"(\d+)(-\w+)*", part)
+            if version:
+                if int(version[1]) >= lowest:
+                    return entry
+                break
     return None
 
 
@@ -530,7 +552,8 @@ def main():
     cfg = tomllib.loads(args.config.read_text(encoding="utf-8"))
     base = args.config.resolve().parent
     cfg["reports"] = base / cfg["reports"]
-    cfg["prefixes"] = [x.removesuffix("/") for x in cfg["prefixes"]]
+    cfg["prefixes"] = [base_url if lowest is None else f"{base_url} >={lowest}"
+                       for base_url, lowest in map(parse_prefix, cfg["prefixes"])]
     mail = load_mail_settings(base / ".env") if args.cmd in ("run", "email") else None
     db = connect(base / cfg["database"])
 

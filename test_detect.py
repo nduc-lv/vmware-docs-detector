@@ -151,6 +151,28 @@ class RunTest(unittest.TestCase):
         self.assertEqual(self.run_day("d3"), [])
         self.assertEqual(detect.stats(self.db)["active"], 1)
 
+    def test_version_rule(self):
+        rule = [f"{OTHER} >=11"]
+        for path, expected in (("/a/p/11-0.html", True), ("/a/p/11-0/x/9-1.html", True),
+                               ("/a/p/12-1-x/y.html", True), ("/a/p/100-0/y.html", True),
+                               ("/a/p/10-4/11-0.html", False), ("/a/p/2-11.html", False),
+                               ("/a/p/intro.html", False), (".html", False),
+                               ("-old/p/11-0.html", False)):
+            with self.subTest(path=path):
+                self.assertEqual(bool(detect.match_prefix(OTHER + path, rule)), expected)
+        with self.assertRaises(SystemExit):
+            detect.parse_prefix(f"{OTHER} > 11")
+
+    def test_later_version_is_reported_as_new(self):
+        self.site.put(f"{OTHER}/p/10-0/a.html", "a")
+        self.site.put(f"{OTHER}/p/11-0/a.html", "a")
+        self.run_day("d1")
+        self.cfg["prefixes"] = [B, f"{OTHER} >=11"]
+        self.assertEqual(self.run_day("d2"), [])
+        self.assertEqual(detect.stats(self.db)["active"], 5)
+        self.site.put(f"{OTHER}/p/12-0/a.html", "a")
+        self.assertEqual(self.run_day("d3"), [("new", f"{OTHER}/p/12-0/a.html")])
+
     def test_stop_signal_still_writes_report(self):
         def fetch(url):
             if url.startswith(B):

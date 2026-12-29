@@ -1,8 +1,10 @@
 # vmware-docs-detector
 
 Checks techdocs.broadcom.com every day and reports new, removed and changed
-pages. By default it tracks the English VMware Cloud Foundation 9 docs (about
-13,500 pages).
+pages. By default it tracks these English docs, about 19,300 pages in total:
+
+- VMware Cloud Foundation 9
+- All VMware Tanzu products, version 11 and later
 
 ## Requirements
 
@@ -53,7 +55,7 @@ request every 10 seconds. The pages it reads count towards the first snapshot.
 
 ## Build the first snapshot
 
-The default scope takes about 38 hours. Each run stops after 20 hours and the
+The default scope takes about 54 hours. Each run stops after 20 hours and the
 next one continues, so you can skip this section and let the daily job do it.
 
 To start now in the background:
@@ -149,7 +151,7 @@ Settings in `config.toml`:
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `prefixes` | English VCF 9 | URLs to track, including everything below them; leave out `.html` |
+| `prefixes` | VCF 9, Tanzu 11+ | URLs to track, including everything below them; leave out `.html` |
 | `sitemaps` | both site sitemaps | Where the URL list comes from |
 | `delay_seconds` | 10 | Time between requests, as asked for in the site's `robots.txt` |
 | `max_hours` | 20 | When a run stops |
@@ -165,6 +167,18 @@ prefixes = [
   "https://techdocs.broadcom.com/us/en/vmware-cis/nsx",
 ]
 ```
+
+To track only some versions, add `>=` and the lowest major version. Versions
+published later are picked up and reported as new:
+
+```toml
+  "https://techdocs.broadcom.com/us/en/vmware-tanzu >=11",
+```
+
+Each product uses its own version numbers, so this also includes, for example,
+Tanzu for Postgres 12 to 19. For a smaller scope, use a longer URL, such as
+`.../us/en/vmware-tanzu/platform >=11`. Pages that are not in a version folder are
+left out.
 
 The new pages get a first snapshot without being reported as new. Allow about 2.8
 hours for every 1,000 pages.

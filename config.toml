@@ -1,7 +1,10 @@
 # Only URLs equal to, or below, these prefixes are tracked. Leave out ".html".
+# Add " >=11" to track only version folders 11 and up (11-0, 12-1, ...), including
+# versions published later. Pages without a version folder are then left out.
 # A prefix added later gets a silent first snapshot; it is not reported as "new".
 prefixes = [
   "https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later",
+  "https://techdocs.broadcom.com/us/en/vmware-tanzu >=11",
 ]
 
 # Both come from robots.txt. The VMware docs are in techdocs2-sitemap.xml.
